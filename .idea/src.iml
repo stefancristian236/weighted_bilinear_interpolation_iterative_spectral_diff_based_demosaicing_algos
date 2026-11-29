@@ -6,9 +6,7 @@
       <sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/.venv" />
     </content>
-    <orderEntry type="jdk" jdkName="WSL (Ubuntu): (/home/stefan/files/Projects/Licenta/src/.venv/bin/python3.14)" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="\\wsl.localhost\Ubuntu\home\stefan\files\Projects\Licenta\src\.venv" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
-  <component name="PyDocumentationSettings" />
-  <component name="TestRunnerService" />
 </module>

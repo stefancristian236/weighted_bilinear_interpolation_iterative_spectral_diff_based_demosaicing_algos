@@ -1,4 +1,5 @@
 import numpy as np
+import cube_decube
 
 """
     NOTE: the file needs a better name
@@ -42,3 +43,77 @@ def reduce_interp(
 
     # return the cube
     return reduced_cube
+
+
+"""
+    calculation of S matrix
+- go trough each layer
+- make the whole layer 0
+- decube the image
+- sustract all the pixels except the ones from target layer
+"""
+
+
+
+def extract_S (
+        hyp_cube : np.ndarray,
+        mars_img : np.ndarray,
+        sensor_layout : np.ndarray
+) -> np.ndarray:
+    h, w = mars_img.shape # extract image size
+    bands = hyp_cube.shape[2]
+    raw_f = mars_img.astype(np.float64)
+
+    S_matrix = np.zeros((h, w, bands), dtype = np.float64) # createa a blank S matrix is size h x w x 25
+
+    for idx0 in range(bands):
+        aux_cube = hyp_cube.copy()
+        aux_cube[:, :, idx0] = 0
+        aux = cube_decube.decube(aux_cube, sensor_layout)
+        S_matrix[:, :, idx0] = raw_f - aux[:h, :w]
+
+    return S_matrix # return it
+
+"""
+    matrix m is 1 where there is a pixel
+    it the same as S matrix 
+    but instead of float values we put 1 on where a pixel is
+"""
+
+def extract_m(
+        hyp_cube : np.ndarray,
+        mars_img : np.ndarray,
+        sensor_layout : np.ndarray
+) -> np.ndarray:
+    h, w = mars_img.shape
+    bands = hyp_cube.shape[2]
+    # create a blank m matrix     
+    m = np.zeros((h, w, bands), dtype = np.float64)
+
+    for idx0 in range(bands):
+        aux_cube = np.zeros_like(hyp_cube, dtype = np.float64)
+        aux_cube[:, :, idx0] = 1.0
+        aux = cube_decube.decube(aux_cube, sensor_layout)
+        m[:, :, idx0] = aux[:h, :w]
+
+    return m
+
+
+def extract_wavelengths(sensor_layout : np.ndarray) -> np.ndarray:
+    wl_cube = cube_decube.cube(sensor_layout, sensor_layout).astype(np.float64)
+    wl_cube[wl_cube <= 0] = np.nan
+    return np.nanmedian(wl_cube, axis=(0, 1))
+
+
+def calculate_iterations(
+        wavelengths : np.ndarray,
+        sigma : float = 1.74
+) -> np.ndarray:
+    wl = np.asarray(wavelengths, dtype = np.float64)
+    diff_wl = np.abs(wl[:, None] - wl[None, :])
+    N_kl = np.maximum(
+        1,
+        np.round(np.exp(-(diff_wl - 100.0) / (20.0 * sigma)))
+    ).astype(int)
+    np.fill_diagonal(N_kl, 1)
+    return N_kl

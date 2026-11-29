@@ -1,43 +1,115 @@
-############################################################################################
-############################################################################################
-############################################################################################
+######################################################
+######################################################
+######################################################
+
 
 """
-    Iterative Spectral Difference(ISD)
+    spectral differense based demosaicing
 
-    compiute the correlation between channels
-    calculate the number of iterations as N[k][l]
-    find a proper sigma hyperparameter to calculate the number of iterations
+1. compute sparse channel difference
+            delta(k,l) =  i(k) - iWB(k) * m(k) (Hadamard product)
+            m(k) - binary mask
+                    1 if MSFA(p) = k, where p is in Sk
+            m(k) =
+                    0, otherwise
 
-    Spectrial diff is the initial iteration
+2. I(p, k) = IMSFA(p) (p) + ~delta(k,l)
+    where ~delta(k,l) = delta(k, l) conv H
+
+    NOTE: Hadamart product -> A[i, j] = B[i,j] * C[i, j]
 """
 
-# define libraries and functions
+"""
+    build the S matrix
+        m is filled with 1 where there is a pixel
+        Sk contains the pixels from the k channel
+        
+        Sk = hyp_cube - hyp_cub(k)0
+        where in hyo_cub(k)0, the k layer if filled with 0
+        all the other pixels are turned to 0
+        only the target layer is intact
+        repeat till S is filled
+"""
+
+
+#######################################################
+#######################################################
+#######################################################
+
+"""
+    import libraries and packages
+"""
 
 import numpy as np
+import bilinear_interpolation as WB
 import read_fits
+import support
+import cube_decube
+
+mars_img , sensor_layout = read_fits.read()
+
+"""
+    compute the sparse difference
+"""
 
 
-# calculation of the N[k][l] iterations
-def calculate_iterations(hyp_cube : np.ndarray, sigma : np.float16) -> np.ndarray:
-    _, wl_layout = read_fits.read()
-    _, sorted_wl, _ = read_fits.collapse_wl(wl_layout)
-    # extract the hyperspectral cube size
-    h, w, bands = hyp_cube.shape
+def sparse_diff(
+        hyp_cube : np.ndarray,
+        wavelengths: np.ndarray | None = None,
+        sigma: float = 1.74
+        ) -> np.ndarray:
+    
+    h, w = mars_img.shape
+    bands = hyp_cube.shape[2]
+    raw_f = mars_img.astype(np.float64) 
 
-    # iterate and calculate an iteration matrix
-    # calcualte the iteartion matrix only for diff wavelengths
-    # N is of size 25x25
-    N_maxtrix = np.zeros((bands, bands))
+    _S = support.extract_S(hyp_cube, mars_img, sensor_layout)
+    _m = support.extract_m(hyp_cube, mars_img, sensor_layout)
 
-    # for simplicty and blueprint sake calculate everything
-    # NOTE: it not neceasrry to calculate very difference
-    # as |band[k] - band[l]| = |band[l] - band[k]|
-    for idx0 in range(bands):
+    # initial WB estimation
+    I_est = WB.interpolate(hyp_cube, sensor_layout)[:h, :w, :].astype(np.float64)
+
+    if wavelengths is not None:
+        wl = np.asarray(wavelengths, dtype = np.float64)
+        if wl.ndim == 2:
+            wl = support.extract_wavelengths(wl)
+        if wl.shape != (bands,):
+            raise ValueError(f"Expected {bands} wavelengths, got {wl.shape}")
+        N_kl = support.calculate_iterations(wl, sigma)
+    else:
+        N_kl = np.ones((bands, bands), dtype = int)
+
+    n_max = int(N_kl.max())
+
+    for idx0 in range(1, n_max + 1):
+        I_prev = I_est.copy()
+
         for idx1 in range(bands):
-            wl_diff = np.abs(sorted_wl[idx0] - sorted_wl[idx1])
-            wl_frac = (wl_diff - 100) / (20 * sigma)
-            wl_exp = np.exp(-wl_frac)
-            N_maxtrix[idx0, idx1] = np.ceil(wl_exp)
+            active_k = np.where(N_kl[:, idx1] >= idx0)[0]
+            if active_k.size == 0:
+                continue
 
-    return N_maxtrix
+            # sparse diff
+            diff_mosaic = raw_f - I_prev[:, :, idx1]
+            diff_cube = cube_decube.cube(diff_mosaic, sensor_layout)
+
+            delta_hat = WB.interpolate(diff_cube, sensor_layout)[:h, :w, :]
+
+            # reconstruct
+            mask_l = _m[:, :, idx1] == 1.0
+            for idx2 in active_k:
+                if idx2 == idx1:
+                    I_est[mask_l, idx2] = _S[mask_l, idx1]
+                else:
+                    I_est[mask_l, idx2] = _S[mask_l, idx1] + delta_hat[mask_l, idx2]
+
+    return I_est
+
+
+def run_pipeline(wavelengths: np.ndarray | None = None):
+    hyp_cube = cube_decube.cube(mars_img, sensor_layout)
+    im_isd = sparse_diff(hyp_cube, wavelengths=wavelengths)
+    return im_isd
+
+if __name__ == '__main__':
+    demosaiced_cube = run_pipeline(wavelengths=None)
